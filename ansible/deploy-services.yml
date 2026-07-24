@@ -1,0 +1,132 @@
+---
+- name: Deploy MediBook Services
+  hosts: all
+  gather_facts: yes
+
+  vars:
+    docker_registry: docker.io
+    docker_repo: medibook
+    image_tag: latest
+    medibook_home: /opt/medibook
+
+  tasks:
+    - name: Create MediBook directory
+      file:
+        path: "{{ medibook_home }}"
+        state: directory
+        mode: '0755'
+
+    - name: Clone or update MediBook repository
+      git:
+        repo: 'https://github.com/your-org/medibook.git'
+        dest: "{{ medibook_home }}"
+        version: main
+        update: yes
+
+    - name: Copy docker-compose file
+      copy:
+        src: "{{ medibook_home }}/docker-compose.yml"
+        dest: "{{ medibook_home }}/docker-compose.yml"
+        remote_src: yes
+
+    - name: Create .env file from template
+      copy:
+        content: |
+          DOCKER_REGISTRY={{ docker_registry }}
+          DOCKER_REPO={{ docker_repo }}
+          IMAGE_TAG={{ image_tag }}
+          NODE_ENV=production
+          JWT_SECRET={{ vault_jwt_secret }}
+          JWT_REFRESH_SECRET={{ vault_jwt_refresh_secret }}
+          POSTGRES_PASSWORD={{ vault_postgres_password }}
+          SMTP_USER={{ vault_smtp_user }}
+          SMTP_PASSWORD={{ vault_smtp_password }}
+        dest: "{{ medibook_home }}/.env"
+        mode: '0600'
+
+    - name: Pull latest Docker images
+      docker_image:
+        name: "{{ docker_registry }}/{{ docker_repo }}/{{ item }}"
+        tag: "{{ image_tag }}"
+        source: pull
+        force_source: yes
+      loop:
+        - auth-service
+        - appointment-service
+        - notification-service
+        - api-gateway
+
+    - name: Stop running containers
+      shell: "cd {{ medibook_home }} && docker-compose down"
+      ignore_errors: yes
+
+    - name: Start services with docker-compose
+      shell: "cd {{ medibook_home }} && docker-compose up -d"
+
+    - name: Wait for services to be healthy
+      shell: "docker-compose ps | grep 'Up'"
+      args:
+        chdir: "{{ medibook_home }}"
+      retries: 10
+      delay: 5
+      register: services_status
+      until: services_status.rc == 0
+
+    - name: Verify service health
+      uri:
+        url: "http://localhost:{{ item.port }}/health"
+        method: GET
+        status_code: 200
+      loop:
+        - { port: 8001, name: 'auth-service' }
+        - { port: 8002, name: 'appointment-service' }
+        - { port: 8003, name: 'notification-service' }
+        - { port: 8000, name: 'api-gateway' }
+      retries: 5
+      delay: 5
+      register: health_check
+
+    - name: Display service status
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ health_check.results }}"
+      when: health_check is defined
+
+    - name: Set up log rotation
+      copy:
+        content: |
+          {{ medibook_home }}/services/*/error.log {
+            daily
+            rotate 14
+            compress
+            delaycompress
+            notifempty
+            create 0640 root root
+            sharedscripts
+            postrotate
+              /bin/kill -SIGUSR1 `cat /var/run/syslogd.pid 2> /dev/null` 2> /dev/null || true
+            endscript
+          }
+        dest: /etc/logrotate.d/medibook
+
+    - name: Set up cron job for backups
+      cron:
+        name: "MediBook database backup"
+        hour: "2"
+        minute: "0"
+        job: "docker exec medibook-db pg_dump -U postgres medibook_db > /backups/medibook-$(date +\\%Y\\%m\\%d-\\%H\\%M\\%S).sql"
+        state: present
+        user: root
+
+    - name: Display deployment summary
+      debug:
+        msg: |
+          ================================
+          MediBook Services Deployed
+          ================================
+          API Gateway: http://localhost:8000
+          Swagger UI: http://localhost:8000/api-docs
+          Auth Service: http://localhost:8001
+          Appointment Service: http://localhost:8002
+          Notification Service: http://localhost:8003
+          ================================

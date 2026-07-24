@@ -1,0 +1,28 @@
+{
+  "name": "medibook-backend",
+  "version": "1.0.0",
+  "description": "Production-ready Smart Healthcare Appointment System microservices backend",
+  "private": true,
+  "workspaces": [
+    "packages/shared",
+    "services/auth-service",
+    "services/appointment-service",
+    "services/notification-service",
+    "services/api-gateway"
+  ],
+  "scripts": {
+    "dev": "npm run -ws dev",
+    "build": "npm run -ws build",
+    "test": "npm run -ws test",
+    "test:coverage": "npm run -ws test:coverage",
+    "lint": "npm run -ws lint",
+    "docker:build": "docker-compose build",
+    "docker:up": "docker-compose up -d",
+    "docker:down": "docker-compose down",
+    "docker:logs": "docker-compose logs -f"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}

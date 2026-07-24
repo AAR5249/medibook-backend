@@ -1,0 +1,156 @@
+---
+- name: Install MediBook Dependencies
+  hosts: all
+  become: yes
+  gather_facts: yes
+
+  vars:
+    packages_to_install:
+      - curl
+      - wget
+      - git
+      - build-essential
+      - apt-transport-https
+      - ca-certificates
+      - gnupg
+      - lsb-release
+
+  tasks:
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600
+
+    - name: Install system packages
+      apt:
+        name: "{{ packages_to_install }}"
+        state: present
+
+    - name: Install Docker
+      block:
+        - name: Add Docker GPG key
+          apt_key:
+            url: https://download.docker.com/linux/ubuntu/gpg
+            state: present
+
+        - name: Add Docker repository
+          apt_repository:
+            repo: "deb [arch=amd64] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+            state: present
+
+        - name: Install Docker CE
+          apt:
+            name: docker-ce
+            state: present
+
+        - name: Start Docker service
+          systemd:
+            name: docker
+            state: started
+            enabled: yes
+
+        - name: Add current user to docker group
+          user:
+            name: "{{ ansible_user_id }}"
+            groups: docker
+            append: yes
+
+    - name: Install Docker Compose
+      block:
+        - name: Download Docker Compose
+          get_url:
+            url: https://github.com/docker/compose/releases/download/v2.20.0/docker-compose-linux-x86_64
+            dest: /usr/local/bin/docker-compose
+            mode: '0755'
+
+    - name: Install Node.js and npm
+      block:
+        - name: Add NodeSource GPG key
+          apt_key:
+            url: https://deb.nodesource.com/gpgkey/nodesource.gpg.key
+            state: present
+
+        - name: Add NodeSource repository
+          apt_repository:
+            repo: "deb https://deb.nodesource.com/node_20.x {{ ansible_distribution_release }} main"
+            state: present
+
+        - name: Install Node.js
+          apt:
+            name: nodejs
+            state: present
+
+        - name: Install pnpm globally
+          npm:
+            name: pnpm
+            global: yes
+            state: present
+
+    - name: Install PostgreSQL
+      block:
+        - name: Install PostgreSQL client and server
+          apt:
+            name:
+              - postgresql
+              - postgresql-contrib
+            state: present
+
+    - name: Install monitoring tools
+      block:
+        - name: Install Prometheus Node Exporter
+          shell: |
+            curl -s https://api.github.com/repos/prometheus/node_exporter/releases/latest \
+            | grep "download_url.*amd64.*linux" | cut -d '"' -f 4 | wget -qi - && \
+            tar xzf node_exporter*.tar.gz && \
+            cp node_exporter*/node_exporter /usr/local/bin/ && \
+            rm -rf node_exporter*
+          args:
+            warn: no
+
+        - name: Create node_exporter systemd service
+          copy:
+            content: |
+              [Unit]
+              Description=Node Exporter
+              After=network.target
+
+              [Service]
+              Type=simple
+              User=root
+              ExecStart=/usr/local/bin/node_exporter
+
+              [Install]
+              WantedBy=multi-user.target
+            dest: /etc/systemd/system/node_exporter.service
+
+        - name: Start node_exporter service
+          systemd:
+            name: node_exporter
+            state: started
+            enabled: yes
+            daemon_reload: yes
+
+    - name: System configuration
+      block:
+        - name: Increase file descriptor limits
+          lineinfile:
+            path: /etc/security/limits.conf
+            line: "{{ item }}"
+            state: present
+          loop:
+            - "* soft nofile 65536"
+            - "* hard nofile 65536"
+
+        - name: Tune kernel parameters
+          sysctl:
+            name: "{{ item.key }}"
+            value: "{{ item.value }}"
+            sysctl_set: yes
+          loop:
+            - { key: 'net.core.somaxconn', value: '65536' }
+            - { key: 'net.ipv4.tcp_max_syn_backlog', value: '65536' }
+            - { key: 'vm.swappiness', value: '10' }
+
+    - name: Display completion message
+      debug:
+        msg: "MediBook dependencies installation completed successfully!"

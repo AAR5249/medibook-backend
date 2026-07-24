@@ -1,0 +1,161 @@
+services:
+  # PostgreSQL Database
+  db:
+    image: postgres:15-alpine
+    container_name: medibook-db
+    environment:
+      POSTGRES_DB: medibook_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - medibook-network
+
+  # Redis Cache and Message Broker
+  redis:
+    image: redis:7-alpine
+    container_name: medibook-redis
+    ports:
+      - "6395:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - medibook-network
+
+  # Auth Service
+  auth-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        - SERVICE=auth-service
+    container_name: medibook-auth-service
+    ports:
+      - "8001:8001"
+    environment:
+      NODE_ENV: development
+      PORT: 8001
+      SERVICE_NAME: auth-service
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/medibook_db
+      JWT_SECRET: super-secret-jwt-key-change-in-production
+      JWT_REFRESH_SECRET: super-secret-refresh-key-change-in-production
+      REDIS_URL: redis://redis:6379
+      LOG_LEVEL: debug
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - medibook-network
+    restart: unless-stopped
+
+  # Appointment Service
+  appointment-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        - SERVICE=appointment-service
+    container_name: medibook-appointment-service
+    ports:
+      - "8002:8002"
+    environment:
+      NODE_ENV: development
+      PORT: 8002
+      SERVICE_NAME: appointment-service
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/medibook_db
+      JWT_SECRET: super-secret-jwt-key-change-in-production
+      REDIS_URL: redis://redis:6379
+      MESSAGE_BROKER_URL: redis://redis:6379
+      LOG_LEVEL: debug
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - medibook-network
+    restart: unless-stopped
+
+  # Notification Service
+  notification-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        - SERVICE=notification-service
+    container_name: medibook-notification-service
+    ports:
+      - "8003:8003"
+    environment:
+      NODE_ENV: development
+      PORT: 8003
+      SERVICE_NAME: notification-service
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/medibook_db
+      JWT_SECRET: super-secret-jwt-key-change-in-production
+      REDIS_URL: redis://redis:6379
+      MESSAGE_BROKER_URL: redis://redis:6379
+      SMTP_HOST: smtp.gmail.com
+      SMTP_PORT: 587
+      SMTP_USER: your-email@gmail.com
+      SMTP_PASSWORD: your-app-password
+      SMTP_FROM: noreply@medibook.com
+      LOG_LEVEL: debug
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - medibook-network
+    restart: unless-stopped
+
+  # API Gateway
+  api-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        - SERVICE=api-gateway
+    container_name: medibook-api-gateway
+    ports:
+      - "8000:8000"
+    environment:
+      NODE_ENV: development
+      PORT: 8000
+      SERVICE_NAME: api-gateway
+      AUTH_SERVICE_URL: http://auth-service:8001
+      APPOINTMENT_SERVICE_URL: http://appointment-service:8002
+      NOTIFICATION_SERVICE_URL: http://notification-service:8003
+      JWT_SECRET: super-secret-jwt-key-change-in-production
+      CORS_ORIGIN: http://localhost:3000,http://localhost:8000
+      LOG_LEVEL: debug
+    depends_on:
+      - auth-service
+      - appointment-service
+      - notification-service
+    networks:
+      - medibook-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  medibook-network:
+    driver: bridge

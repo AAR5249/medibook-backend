@@ -1,0 +1,11 @@
+packages:
+  - "packages/shared"
+  - "services/auth-service"
+  - "services/appointment-service"
+  - "services/notification-service"
+  - "services/api-gateway"
+allowBuilds:
+  '@prisma/client': true
+  '@prisma/engines': true
+  '@scarf/scarf': true
+  prisma: true
